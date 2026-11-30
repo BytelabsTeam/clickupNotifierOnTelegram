@@ -10,6 +10,11 @@ class TelegramBotHandler
 {
     private const UPDATE_DEDUP_TTL_SECONDS = 600;
 
+    public const LEADERBOARD_REFRESH_PREFIX = 'lb:refresh:';
+
+    /** @var list<string> */
+    private const LEADERBOARD_COMMANDS = ['topday', 'topweek', 'topmonth'];
+
     public function __construct(
         private readonly AssignActionService $assignActionService,
         private readonly ClickUpTaskListService $taskListService,
@@ -210,9 +215,31 @@ class TelegramBotHandler
             $reply = 'خطا در محاسبه امتیاز: '.$this->publicError($exception);
         }
 
+        $refreshKeyboard = in_array($command, self::LEADERBOARD_COMMANDS, true)
+            ? $this->leaderboardRefreshKeyboard($command)
+            : null;
+
         try {
             if ($progressId !== null) {
-                $this->telegramNotifier->edit($chatId, $progressId, $reply);
+                $this->telegramNotifier->edit(
+                    $chatId,
+                    $progressId,
+                    $reply,
+                    $refreshKeyboard !== null
+                        ? ['inline_keyboard' => $refreshKeyboard]
+                        : null
+                );
+
+                return;
+            }
+
+            if ($refreshKeyboard !== null) {
+                $this->telegramNotifier->replyWithInlineKeyboard(
+                    $chatId,
+                    $reply,
+                    $refreshKeyboard,
+                    $threadId
+                );
 
                 return;
             }
@@ -253,6 +280,12 @@ class TelegramBotHandler
 
         if ($this->punchService->isPunchCallback($data)) {
             $this->handlePunchCallback($callbackId, $data, $from, $message, $chatId, (int) $messageId);
+
+            return;
+        }
+
+        if ($this->shouldHandleLeaderboardRefresh($data)) {
+            $this->handleLeaderboardRefreshCallback($callbackId, $data, $from, $message, $chatId, (int) $messageId);
 
             return;
         }
@@ -388,6 +421,82 @@ class TelegramBotHandler
                 true
             );
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $message
+     * @param  array<string, mixed>  $from
+     */
+    private function handleLeaderboardRefreshCallback(
+        string $callbackId,
+        string $data,
+        array $from,
+        array $message,
+        string|int $chatId,
+        int $messageId,
+    ): void {
+        if (! $this->isAuthorizedCallback($message, $from)) {
+            $this->telegramNotifier->answerCallbackQuery($callbackId, 'اجازه دسترسی نداری.', true);
+
+            return;
+        }
+
+        $command = $this->leaderboardCommandFromData($data);
+
+        if ($command === null) {
+            $this->telegramNotifier->answerCallbackQuery($callbackId);
+
+            return;
+        }
+
+        $this->telegramNotifier->answerCallbackQuery($callbackId, 'در حال به‌روزرسانی…');
+
+        try {
+            $reply = $this->responseFor($command, (string) ($from['username'] ?? ''));
+        } catch (\Throwable $exception) {
+            report($exception);
+            $this->telegramNotifier->answerCallbackQuery(
+                $callbackId,
+                'خطا در رفرش: '.$this->publicError($exception),
+                true
+            );
+
+            return;
+        }
+
+        $this->telegramNotifier->edit(
+            $chatId,
+            $messageId,
+            $reply,
+            ['inline_keyboard' => $this->leaderboardRefreshKeyboard($command)]
+        );
+    }
+
+    private function shouldHandleLeaderboardRefresh(string $data): bool
+    {
+        return str_starts_with($data, self::LEADERBOARD_REFRESH_PREFIX);
+    }
+
+    private function leaderboardCommandFromData(string $data): ?string
+    {
+        $command = substr($data, strlen(self::LEADERBOARD_REFRESH_PREFIX));
+
+        return in_array($command, self::LEADERBOARD_COMMANDS, true) ? $command : null;
+    }
+
+    /**
+     * @return list<list<array{text: string, callback_data: string}>>
+     */
+    private function leaderboardRefreshKeyboard(string $command): array
+    {
+        return [
+            [
+                [
+                    'text' => '🔄 رفرش',
+                    'callback_data' => self::LEADERBOARD_REFRESH_PREFIX.$command,
+                ],
+            ],
+        ];
     }
 
     /**

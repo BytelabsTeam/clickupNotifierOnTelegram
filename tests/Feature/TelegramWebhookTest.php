@@ -261,6 +261,38 @@ class TelegramWebhookTest extends TestCase
         });
     }
 
+    public function test_it_refreshes_leaderboard_message_via_refresh_button(): void
+    {
+        $this->seedLeaderboardCommitScores();
+
+        Http::fake([
+            'api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 99]], 200),
+        ]);
+
+        $this->postSignedWebhook($this->callbackUpdate('lb:refresh:topday'))->assertOk();
+
+        Http::assertSent(function ($request) {
+            return str_contains($request->url(), 'answerCallbackQuery')
+                && $request['callback_query_id'] === 'callback-1'
+                && (string) $request['text'] === 'در حال به‌روزرسانی…';
+        });
+
+        Http::assertSent(function ($request) {
+            if (! str_contains($request->url(), 'editMessageText')) {
+                return false;
+            }
+
+            $markup = json_decode((string) $request['reply_markup'], true);
+
+            return (int) $request['message_id'] === 99
+                && $request['chat_id'] === self::GROUP_CHAT_ID
+                && str_contains((string) $request['text'], 'برترین‌های امروز:')
+                && str_contains((string) $request['text'], '🥇 عارف (@aref_telegram) — 800 امتیاز')
+                && ($markup['inline_keyboard'][0][0]['callback_data'] ?? '') === 'lb:refresh:topday'
+                && ($markup['inline_keyboard'][0][0]['text'] ?? '') === '🔄 رفرش';
+        });
+    }
+
     public function test_it_reads_leaderboard_without_iranrouter_key(): void
     {
         config(['iranrouter.api_key' => '']);
@@ -447,6 +479,36 @@ class TelegramWebhookTest extends TestCase
                     'type' => 'supergroup',
                 ],
                 'text' => $text,
+            ], $overrides),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    private function callbackUpdate(string $data, array $overrides = [], ?int $updateId = null): array
+    {
+        static $nextUpdateId = 2000;
+
+        return [
+            'update_id' => $updateId ?? $nextUpdateId++,
+            'callback_query' => array_replace_recursive([
+                'id' => 'callback-1',
+                'from' => [
+                    'id' => 111,
+                    'username' => 'aref_telegram',
+                    'first_name' => 'Aref',
+                ],
+                'message' => [
+                    'message_id' => 99,
+                    'chat' => [
+                        'id' => self::GROUP_CHAT_ID,
+                        'type' => 'supergroup',
+                    ],
+                    'text' => 'برترین‌های امروز:',
+                ],
+                'data' => $data,
             ], $overrides),
         ];
     }
