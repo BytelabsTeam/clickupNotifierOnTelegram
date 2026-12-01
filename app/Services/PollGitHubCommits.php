@@ -49,7 +49,13 @@ class PollGitHubCommits
                 $score,
             );
 
-                    $this->telegramNotifier->send($message);
+                    $this->telegramNotifier->sendWithInlineKeyboard($message, [
+                [
+                    ['text' => '🏆 امتیاز', 'callback_data' => 'commit:score'],
+                    ['text' => '📊 امتیاز امروز', 'callback_data' => 'commit:today_score'],
+                    ['text' => '👤 نفر چندم', 'callback_data' => 'commit:rank'],
+                ],
+            ]);
             $notifiedCount++;
         }
 
