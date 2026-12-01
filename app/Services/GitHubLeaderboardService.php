@@ -166,6 +166,187 @@ class GitHubLeaderboardService
         ]);
     }
 
+    /**
+     * Get total score this month for a specific user by email.
+     * @return array{total: int, rank: int, count: int}
+     */
+    public function userStatsForCurrentMonth(string $email): array
+    {
+        $month = JalaliCalendar::monthKey(Carbon::now($this->timezone()));
+        $email = mb_strtolower(trim($email));
+
+        $commitTotal = 0;
+        $taskTotal = 0;
+
+        if ($this->githubConfigured()) {
+            $commitRows = CommitScore::query()
+                ->where('month', $month)
+                ->where('email', $email)
+                ->where('score', '>', 0)
+                ->get();
+
+            foreach ($commitRows as $row) {
+                $commitTotal += (int) $row->score;
+            }
+        }
+
+        if ($this->clickUpClient->isConfigured()) {
+            $taskRows = TaskScore::query()
+                ->where('month', $month)
+                ->where('email', $email)
+                ->where('is_code', false)
+                ->where('score', '>', 0)
+                ->get();
+
+            foreach ($taskRows as $row) {
+                $taskTotal += (int) $row->score;
+            }
+        }
+
+        $total = $commitTotal + $taskTotal;
+
+        // Build full leaderboard to find rank
+        $counts = $this->leaderboardCountsForMonth($month);
+        uasort($counts, static function (array $a, array $b): int {
+            return $b['lines'] <=> $a['lines']
+                ?: strcmp($a['display'], $b['display']);
+        });
+
+        $rank = 0;
+        $count = count($counts);
+
+        foreach ($counts as $index => $entry) {
+            if ($entry['email'] === $email) {
+                $rank = $index + 1;
+
+                break;
+            }
+        }
+
+        return [
+            'total' => $total,
+            'rank' => $rank,
+            'count' => $count,
+        ];
+    }
+
+    /**
+     * Get today's score for a specific user by email.
+     */
+    public function userTodayScore(string $email): int
+    {
+        [$from, $to] = $this->todayRange();
+        $month = JalaliCalendar::monthKey(Carbon::now($this->timezone()));
+        $email = mb_strtolower(trim($email));
+
+        $total = 0;
+
+        if ($this->githubConfigured()) {
+            $commitRows = CommitScore::query()
+                ->where('month', $month)
+                ->where('email', $email)
+                ->where('score', '>', 0)
+                ->whereNotNull('committed_at')
+                ->where('committed_at', '>=', $from->copy()->utc())
+                ->where('committed_at', '<=', $to->copy()->utc())
+                ->get();
+
+            foreach ($commitRows as $row) {
+                $total += (int) $row->score;
+            }
+        }
+
+        if ($this->clickUpClient->isConfigured()) {
+            $taskRows = TaskScore::query()
+                ->where('month', $month)
+                ->where('email', $email)
+                ->where('is_code', false)
+                ->where('score', '>', 0)
+                ->whereNotNull('completed_at')
+                ->where('completed_at', '>=', $from->copy()->utc())
+                ->where('completed_at', '<=', $to->copy()->utc())
+                ->get();
+
+            foreach ($taskRows as $row) {
+                $total += (int) $row->score;
+            }
+        }
+
+        return $total;
+    }
+
+    /**
+     * @return array{Carbon, Carbon}
+     */
+    private function todayRange(): array
+    {
+        $timezone = $this->timezone();
+        $from = Carbon::now($timezone)->startOfDay();
+        $to = Carbon::now($timezone)->endOfDay();
+
+        return [$from, $to];
+    }
+
+    /**
+     * @return array<string, array{display: string, lines: int, email: string}>
+     */
+    private function leaderboardCountsForMonth(string $month): array
+    {
+        $counts = [];
+
+        if ($this->githubConfigured()) {
+            $commitRows = CommitScore::query()
+                ->where('month', $month)
+                ->whereNotNull('committed_at')
+                ->where('score', '>', 0)
+                ->get();
+
+            foreach ($commitRows as $row) {
+                $identity = $this->scoreIdentityResolver->resolve($row->login, $row->email, $row->name);
+                $this->addScore($counts, $identity, (int) $row->score);
+            }
+        }
+
+        if ($this->clickUpClient->isConfigured()) {
+            $taskRows = TaskScore::query()
+                ->where('month', $month)
+                ->where('is_code', false)
+                ->where('score', '>', 0)
+                ->whereNotNull('completed_at')
+                ->get();
+
+            foreach ($taskRows as $row) {
+                $identity = $this->scoreIdentityResolver->resolve(null, $row->email, $row->username ?? $row->name);
+                $this->addScore($counts, $identity, (int) $row->score);
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
+     * @param  array<string, array{display: string, lines: int, email: string}>  $counts
+     * @param  array{key: string, email: ?string, username: ?string}  $identity
+     */
+    private function addScore(array &$counts, array $identity, int $score): void
+    {
+        if ($identity['key'] === '' || $score <= 0) {
+            return;
+        }
+
+        $email = $identity['email'] ?? '';
+
+        $counts[$identity['key']] ??= [
+            'display' => $this->telegramUsernameResolver->formatDisplayName(
+                $this->userNameResolver->resolve($identity['email'], $identity['username']),
+                $email
+            ),
+            'lines' => 0,
+            'email' => $email,
+        ];
+        $counts[$identity['key']]['lines'] += $score;
+    }
+
     private function timezone(): string
     {
         return JalaliCalendar::timezone();
