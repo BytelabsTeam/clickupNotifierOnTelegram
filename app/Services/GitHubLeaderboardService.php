@@ -194,10 +194,13 @@ class GitHubLeaderboardService
 
         $rank = 0;
         $count = count($counts);
+        $position = 0;
 
-        foreach ($counts as $index => $entry) {
+        foreach ($counts as $entry) {
+            $position++;
+
             if ($entry['email'] === $email) {
-                $rank = $index + 1;
+                $rank = $position;
 
                 break;
             }
