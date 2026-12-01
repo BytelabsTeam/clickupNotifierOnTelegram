@@ -49,7 +49,7 @@ class PollGitHubCommits
                 $score,
             );
 
-            $this->telegramNotifier->send($message);
+                    $this->telegramNotifier->send($message);
             $notifiedCount++;
         }
 
