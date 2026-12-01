@@ -49,7 +49,7 @@ class PollGitHubCommits
                 $score,
             );
 
-            $commitEmail = $identity['email'] ?? '';
+            $commitEmail = rawurlencode((string) ($identity['email'] ?? ''));
 
             $this->telegramNotifier->sendWithInlineKeyboard($message, [
                 [

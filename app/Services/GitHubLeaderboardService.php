@@ -118,26 +118,6 @@ class GitHubLeaderboardService
         return implode("\n", $lines).$this->scoringRulesFooter();
     }
 
-    /**
-     * @param  array<string, array{display: string, lines: int}>  $counts
-     * @param  array{key: string, email: ?string, username: ?string}  $identity
-     */
-    private function addScore(array &$counts, array $identity, int $score): void
-    {
-        if ($identity['key'] === '' || $score <= 0) {
-            return;
-        }
-
-        $counts[$identity['key']] ??= [
-            'display' => $this->telegramUsernameResolver->formatDisplayName(
-                $this->userNameResolver->resolve($identity['email'], $identity['username']),
-                $identity['email']
-            ),
-            'lines' => 0,
-        ];
-        $counts[$identity['key']]['lines'] += $score;
-    }
-
     private function githubConfigured(): bool
     {
         $token = config('github.token');

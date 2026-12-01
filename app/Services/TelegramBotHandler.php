@@ -29,6 +29,7 @@ class TelegramBotHandler
         private readonly TaskMenuService $taskMenuService,
         private readonly TaskQualityGateService $taskQualityGateService,
         private readonly TelegramNotifier $telegramNotifier,
+        private readonly UserNameResolver $userNameResolver,
     ) {
     }
 
@@ -290,6 +291,12 @@ class TelegramBotHandler
             return;
         }
 
+        if (str_starts_with($data, 'commit:')) {
+            $this->handleCommitCallback($callbackId, $data);
+
+            return;
+        }
+
         if ($this->taskMenuService->isMenuCallback($data)
             || $this->assignActionService->isAssignCallback($data)
             || $this->taskQualityGateService->isQualityCallback($data)
@@ -470,6 +477,83 @@ class TelegramBotHandler
             $reply,
             ['inline_keyboard' => $this->leaderboardRefreshKeyboard($command)]
         );
+    }
+
+    private function handleCommitCallback(string $callbackId, string $data): void
+    {
+        $parts = explode(':', $data);
+
+        if (count($parts) < 3) {
+            $this->telegramNotifier->answerCallbackQuery($callbackId);
+
+            return;
+        }
+
+        [, $action, $email] = $parts;
+        $email = rawurldecode($email);
+
+        if ($email === '') {
+            $this->telegramNotifier->answerCallbackQuery($callbackId, 'ایمیل کاربر مشخص نیست.', true);
+
+            return;
+        }
+
+        try {
+            $text = match ($action) {
+                'score' => $this->commitScoreText($email),
+                'today' => $this->commitTodayScoreText($email),
+                'rank' => $this->commitRankText($email),
+                default => '',
+            };
+
+            if ($text === '') {
+                $this->telegramNotifier->answerCallbackQuery($callbackId);
+
+                return;
+            }
+
+            $this->telegramNotifier->answerCallbackQuery($callbackId, $text, true);
+        } catch (\Throwable $exception) {
+            report($exception);
+            $this->telegramNotifier->answerCallbackQuery(
+                $callbackId,
+                'خطا: '.$this->publicError($exception),
+                true
+            );
+        }
+    }
+
+    private function commitScoreText(string $email): string
+    {
+        $stats = $this->gitHubLeaderboard->userStatsForCurrentMonth($email);
+        $name = $this->userDisplayName($email);
+
+        return "🏆 امتیاز کلی «{$name}» در این ماه: {$stats['total']}";
+    }
+
+    private function commitTodayScoreText(string $email): string
+    {
+        $score = $this->gitHubLeaderboard->userTodayScore($email);
+        $name = $this->userDisplayName($email);
+
+        return "📊 امتیاز امروز «{$name}»: {$score}";
+    }
+
+    private function commitRankText(string $email): string
+    {
+        $stats = $this->gitHubLeaderboard->userStatsForCurrentMonth($email);
+        $name = $this->userDisplayName($email);
+
+        if ($stats['rank'] === 0) {
+            return "👤 «{$name}» هنوز در جدول امتیاز این ماه جایی ندارد.";
+        }
+
+        return "👤 «{$name}» نفر {$stats['rank']} از {$stats['count']} نفر در جدول امتیاز این ماه است.";
+    }
+
+    private function userDisplayName(string $email): string
+    {
+        return $this->userNameResolver->resolve($email, null);
     }
 
     private function shouldHandleLeaderboardRefresh(string $data): bool
